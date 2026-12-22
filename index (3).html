@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Call AI</title>
+<script src="https://js.puter.com/v2/"></script>
+<style>
+body{margin:0;background:radial-gradient(circle at 50% 30%,#1b1b24,#000 70%) fixed #000;color:#f2f2f5;font-family:system-ui,sans-serif}
+main{max-width:440px;margin:auto;padding:32px 20px;display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center}
+h1{font-size:1.4rem;font-weight:400;margin:0}
+#orb{width:170px;height:170px;border:0;border-radius:50%;margin:20px;background:radial-gradient(circle at 35% 30%,#d9d4ff,#6b5cff 45%,#14103a);box-shadow:0 0 50px #6b5cff88;animation:b 4s ease-in-out infinite}
+#orb.Thinking{animation-duration:1s;filter:hue-rotate(60deg)}
+#orb.Speaking{animation-duration:.6s;filter:hue-rotate(-60deg)}
+#orb.hear{box-shadow:0 0 110px #8f83ff}
+@keyframes b{50%{transform:scale(1.09)}}
+@media(prefers-reduced-motion:reduce){#orb{animation:none}}
+div{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+button:not(#orb),select,#text{font:inherit;color:inherit;background:#1c1c22;border:1px solid #33333d;border-radius:99px;padding:10px 16px}
+#call{background:#22a855!important;font-size:1.3rem;padding:16px 52px!important}
+#call.on{background:#d93636!important}
+#text{width:100%;box-sizing:border-box}
+#log{display:block;width:100%;text-align:left;max-height:35vh;overflow:auto}
+[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Talk to AI, like a phone call</h1>
+<button id="orb" aria-label="Tap to interrupt"></button>
+<p id="status" role="status">Tap Call AI to start</p>
+<button id="call">Call AI</button>
+<div id="controls" hidden><button id="mute">Mute</button><button id="spk">Speaker on</button><button id="show">Transcript</button></div>
+<input id="text" placeholder="Or type here and press Enter" hidden>
+<div id="setup">
+<select id="mode" aria-label="Personality">
+<option value="You are a helpful everyday assistant.">Everyday Assistant</option>
+<option value="You are a patient study partner. Explain simply with examples.">Study Partner</option>
+<option value="You are a candid startup mentor. Challenge weak assumptions.">Business Mentor</option>
+<option value="You are a career guide. Ask about strengths and goals first.">Career Guide</option>
+<option value="You are a lively brainstorming partner.">Creative Thinker</option>
+<option value="You are a warm, casual friend.">Just Talk</option></select>
+<select id="lang" aria-label="Language"><option value="en-IN">English</option><option value="hi-IN">Hindi</option></select>
+<select id="voice" aria-label="Voice"></select>
+<select id="rate" aria-label="Speed"><option value="0.85">Slower</option><option value="1" selected>Normal speed</option><option value="1.2">Faster</option></select>
+<button id="test">Preview voice</button>
+<label><input type="checkbox" id="phones"> I’m wearing headphones (interrupt by talking)</label>
+</div>
+<div id="log" hidden></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let on=false,muted=false,speaker=true,busy=false,turn=0,rec,timer,clock,secs=0,pending=0,heard='',status='',history=[];
+
+function state(s){status=s;$('orb').className=s}
+function paint(){if(on)$('status').textContent=status+' '+Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')}
+function line(who,t){const p=document.createElement('p');p.textContent=who+': '+t;$('log').append(p);p.scrollIntoView({block:'nearest'});return p}
+
+function voices(){
+  const list=speechSynthesis.getVoices().filter(v=>v.lang.startsWith($('lang').value.slice(0,2)));
+  $('voice').replaceChildren(...list.map(v=>new Option(v.name,v.name)));
+  if(!list.length)$('voice').add(new Option('Default voice',''));
+}
+speechSynthesis.onvoiceschanged=voices;$('lang').onchange=voices;voices();
+
+function say(t,id){
+  const u=new SpeechSynthesisUtterance(t.replace(/[*#_`]/g,''));
+  u.lang=$('lang').value;u.rate=+$('rate').value;u.volume=speaker?1:0;
+  const v=speechSynthesis.getVoices().find(v=>v.name===$('voice').value);if(v)u.voice=v;
+  if(id===turn)pending++;
+  u.onstart=()=>{if(id===turn){state('Speaking');paint()}};
+  u.onend=u.onerror=()=>{if(id===turn){pending--;done()}};
+  speechSynthesis.speak(u);
+}
+function done(){if(on&&!busy&&!pending){state('Listening');paint();listen()}}
+function interrupt(){turn++;busy=false;pending=0;speechSynthesis.cancel();done()}
+
+function listen(){
+  if(!SR||!on||muted||rec||(!$('phones').checked&&(busy||pending)))return;
+  const r=rec=new SR();r.lang=$('lang').value;r.continuous=true;r.interimResults=true;
+  let used=0;
+  r.onresult=e=>{
+    if(r!==rec)return;
+    if(busy||pending)interrupt();
+    $('orb').classList.add('hear');clearTimeout(timer);
+    let final='',interim='',n=used;
+    for(let i=used;i<e.results.length;i++){const x=e.results[i];if(x.isFinal){final+=x[0].transcript;n=i+1}else interim+=x[0].transcript}
+    heard=(heard+' '+final).trim();used=n;
+    if(!interim)timer=setTimeout(()=>{const t=heard;heard='';if(t)ask(t)},900);
+  };
+  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='audio-capture'){muted=true;$('text').hidden=false;status='Microphone unavailable, please type';paint()}};
+  r.onend=()=>{if(rec===r){rec=null;setTimeout(listen,300)}};
+  try{r.start()}catch{rec=null}
+}
+function deaf(){const r=rec;rec=null;r&&r.abort();clearTimeout(timer);heard=''}
+
+async function ask(t){
+  if(busy||pending)interrupt();
+  const id=++turn;busy=true;$('orb').classList.remove('hear');
+  if(!$('phones').checked)deaf();
+  state('Thinking');paint();line('You',t);history.push({role:'user',content:t});
+  const sys=$('mode').value+' This is a phone call. Reply in one to three short spoken sentences, no lists or symbols. Reply in '+($('lang').value==='hi-IN'?'Hindi':'English')+'.';
+  let full='',buf='',p;
+  try{
+    const stream=await puter.ai.chat([{role:'system',content:sys},...history.slice(-20)],{stream:true});
+    for await(const part of stream){
+      if(id!==turn)break;
+      const s=part?.text||'';full+=s;buf+=s;
+      if(!p)p=line('AI','');p.textContent='AI: '+full;
+      let m;while((m=buf.match(/^[\s\S]*?[.!?।](\s|$)/))){say(m[0],id);buf=buf.slice(m[0].length)}
+    }
+    if(id===turn&&buf.trim())say(buf,id);
+  }catch(e){if(id===turn){console.error(e);line('Error','The AI did not reply. Check your internet and Puter account, then try again.')}}
+  if(full)history.push({role:'assistant',content:full});
+  if(id===turn){busy=false;done()}
+}
+
+function hang(msg){
+  on=false;turn++;busy=false;pending=0;deaf();speechSynthesis.cancel();clearInterval(clock);state('');
+  $('status').textContent=msg;$('call').textContent='Call AI';$('call').className='';
+  $('controls').hidden=$('text').hidden=true;$('setup').hidden=false;
+}
+$('call').onclick=async()=>{
+  if(on)return hang('Call ended');
+  if(!window.puter)return $('status').textContent='Could not load the AI service. Check your internet.';
+  try{if(!puter.auth.isSignedIn())await puter.auth.signIn()}catch{return $('status').textContent='Sign in to Puter to start the call.'}
+  on=true;muted=false;secs=0;history=[];$('log').replaceChildren();
+  $('call').textContent='End call';$('call').className='on';$('controls').hidden=false;$('setup').hidden=true;$('mute').textContent='Mute';
+  $('text').hidden=!!SR;state('Listening');paint();
+  clock=setInterval(()=>{secs++;paint()},1000);listen();
+};
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent=muted?'Unmute':'Mute';muted?deaf():listen()};
+$('spk').onclick=()=>{speaker=!speaker;$('spk').textContent='Speaker '+(speaker?'on':'off');if(!speaker)speechSynthesis.cancel()};
+$('show').onclick=()=>$('log').hidden=!$('log').hidden;
+$('orb').onclick=()=>on&&interrupt();
+$('test').onclick=()=>{speechSynthesis.cancel();say($('lang').value==='hi-IN'?'नमस्ते, मैं आपकी कैसे मदद करूँ?':'Hello, how can I help you today?',-1)};
+$('text').onkeydown=e=>{if(e.key==='Enter'&&on&&e.target.value.trim()){ask(e.target.value.trim());e.target.value=''}};
+</script></body></html>
